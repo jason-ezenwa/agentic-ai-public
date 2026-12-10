@@ -61,17 +61,39 @@ you'll anchor a label to
 (`--raw eval "el => JSON.stringify(el.getBoundingClientRect())" <ref>`). Note
 the working selectors and steps (the scratch pad is a good place).
 
-### 4. Author and run the recording script
+If the flow needs a signed-in user, finish exploring by saving the session with
+`playwright-cli state-save $DEMO/auth.json`, so the recording starts signed in.
 
-The demo is recorded by a `page.screencast` script that re-performs the flow you
-just confirmed, using its locators, actions and label-anchor boxes. It drives a
-**synthetic cursor** the viewer can follow, pauses naturally between actions, and
-adds occasional small colour-coded labels. See **Recording techniques**.
+### 4. Write the flow and record it
 
-1. Write the script to a file under the feature dir. It must start with the bare
-   `async page =>` and be ASCII-only.
-2. Start the browser daemon once with `playwright-cli open`, then run
-   `playwright-cli run-code --filename=/tmp/demos/<feature-slug>/perform.js`.
+Write the demo as a short **flow file** that re-performs the flow you just confirmed
+with the **demo kit** (`scripts/demo-kit.mjs`), which supplies the synthetic cursor,
+paced actions, labels and recording. See **The demo kit** for its API.
+
+Record it with `scripts/record.mjs`, which runs the flow in a headed Chromium at 2x
+(1280x800 page, 2560x1600 video) and captures the screen with ffmpeg, so text stays
+sharp:
+
+```bash
+DEMO=/tmp/demos/<feature-slug>
+node scripts/record.mjs $DEMO/flow.js --state $DEMO/auth.json   # --state only when signed in
+```
+
+It prints the `.mp4` path when the take finishes.
+
+#### Where to record
+
+Recording needs Linux with a virtual display (`xvfb-run`), `ffmpeg` and Playwright.
+
+- **All available** (Linux, cloud sessions): run `record.mjs` directly. It starts
+  its own virtual display.
+- **Otherwise, record in the OrbStack Linux machine** (for example on macOS): prefix
+  the same command with `orb -m ubuntu`. The machine sees the Mac's home folder at
+  the same paths but not its `/tmp`, so keep the demo folder under the home folder.
+  The app keeps running on the Mac: add `--forward <ports>` with every port the app
+  uses (web and API, e.g. `--forward 5173,3000`), so the recording reaches it at
+  `localhost` like the Mac does and a sign-in state saved there carries over.
+- **If neither is available,** stop and tell the user what's missing.
 
 > **Lighter alternative.** For a throwaway clip, skip the script and drive
 > natively with recording on (`video-start` → steps → `video-stop`,
@@ -81,8 +103,7 @@ adds occasional small colour-coded labels. See **Recording techniques**.
 
 ### 5. Deliver
 
-Save the final `.webm` under the convention path (below), convert it to `.mp4`,
-and **surface the `.mp4` to the user** with whatever file-delivery capability the
+**Surface the `.mp4` to the user** with whatever file-delivery capability the
 session has, alongside a very short summary. Don't restate all that was done.
 
 ---
@@ -106,195 +127,80 @@ action) are **one continuous take**. Independent scenarios ("how auth works",
 
 ```
 /tmp/demos/<feature-slug>/
-  <scenario-slug>.webm   # the demo video(s)
+  flow.js                # your flow
+  auth.json              # saved sign-in state, when the flow needs one
+  <scenario-slug>.mp4    # the recording
 ```
 
 Derive `<feature-slug>` from the spec name
-without extension, or a kebab-case name from the task description. Convert the `.webm` to an H.264 `.mp4` and deliver that (Playwright's ffmpeg can't; use the one from Python's `imageio-ffmpeg` package).
+without extension, or a kebab-case name from the task description.
 
 ---
 
 ## Recording techniques
 
-### Synthetic cursor + click ripple
+### The demo kit
 
-Headless video renders **no real mouse cursor**, so inject a DOM cursor via
-`page.addInitScript` (re-runs on every navigation) and drive it alongside the
-real Playwright mouse so genuine hover/click events still fire.
+A flow file is the body of the demo: plain statements using `page` and `kit`, no
+wrapper and no imports. `record.mjs` runs it with the kit. If the flow throws, it
+logs the error, saves `<clip>-failure.png` next to the recording and keeps the
+partial `.mp4`, then fails the run.
 
-Two things make it robust: drive the app with **real navigations (`page.goto`)**,
-not `page.setContent`, which replaces the body *after* the init script runs and
-wipes the cursor. And guard the mount with a `MutationObserver` + an `ensure()`
-that re-appends the dot if a SPA re-render removes it, persisting the last
-position.
-
-```js
-await page.addInitScript(() => {
-  window.__cursor = window.__cursor || { x: 0, y: 0 };
-  const ensure = () => {
-    if (document.getElementById('__demo_cursor') || !document.body) return;
-    const dot = document.createElement('div');
-    dot.id = '__demo_cursor';
-    Object.assign(dot.style, {
-      position: 'fixed', left: window.__cursor.x + 'px', top: window.__cursor.y + 'px',
-      width: '22px', height: '22px', marginLeft: '-11px', marginTop: '-11px',
-      borderRadius: '50%', background: 'rgba(20,20,20,0.35)',
-      border: '2px solid rgba(255,255,255,0.95)', boxShadow: '0 1px 4px rgba(0,0,0,0.4)',
-      zIndex: '2147483647', pointerEvents: 'none',
-      transition: 'left 40ms linear, top 40ms linear',
-    });
-    document.body.appendChild(dot);
-  };
-  const start = () => {
-    ensure();
-    new MutationObserver(ensure).observe(document.documentElement,
-      { childList: true, subtree: true });
-  };
-  if (document.readyState === 'loading')
-    document.addEventListener('DOMContentLoaded', start);
-  else start();
-  window.__moveCursor = (x, y) => {
-    window.__cursor = { x, y };
-    const dot = document.getElementById('__demo_cursor');
-    if (dot) { dot.style.left = x + 'px'; dot.style.top = y + 'px'; }
-  };
-  window.__ripple = (x, y) => {
-    const r = document.createElement('div');
-    Object.assign(r.style, {
-      position: 'fixed', left: x + 'px', top: y + 'px', width: '8px',
-      height: '8px', marginLeft: '-4px', marginTop: '-4px', borderRadius: '50%',
-      border: '2px solid rgba(60,130,255,0.9)', zIndex: '2147483646',
-      pointerEvents: 'none', transition: 'all 350ms ease-out',
-    });
-    document.body.appendChild(r);
-    requestAnimationFrame(() => {
-      r.style.width = '44px'; r.style.height = '44px';
-      r.style.marginLeft = '-22px'; r.style.marginTop = '-22px';
-      r.style.opacity = '0';
-    });
-    setTimeout(() => r.remove(), 400);
-  };
-});
-```
-
-Drive it with paced primitives: glide between targets and ripple on click, so
-the cursor does the explaining and overlays stay rare.
+| Call | Does |
+| --- | --- |
+| `kit.start(path)` | Mounts the cursor and starts recording the current page to `path` (an `.mp4`). |
+| `kit.stop()` | Finishes the `.mp4`. |
+| `kit.show(locator)` | Glides to the target, ripples, clicks. Returns its box. |
+| `kit.point(locator)` | Glides to the target without clicking (hover fires). Returns its box. |
+| `kit.type(locator, text)` | Shows the field, then types at a readable pace. |
+| `kit.fill(locator, text)` | Shows the field, then fills it at once. |
+| `kit.scrollTo(locator, top = 90)` | Wheel-scrolls until the target's top sits `top` px down the viewport. |
+| `kit.label(text, at, opts?)` | A pill above `at` (a locator or box). `opts`: `tone` (`'neutral'`, `'working'`, `'done'`), `ms`, `dx`, `dy`. Without `ms` it returns a handle: `dispose()` it when the work ends. |
+| `kit.pause(ms)` | Waits. |
 
 ```js
-const pause = (ms) => page.waitForTimeout(ms);
+await page.goto('https://app.example.com/login');
+await page.getByRole('textbox', { name: 'Email' }).waitFor();   // settle before recording
+await kit.start('/tmp/demos/sign-in/sign-in.mp4');
 
-// Glide the cursor to a point, moving the real mouse too so hover fires.
-async function glide(x, y, steps = 24) {
-  const from = await page.evaluate(() => window.__cursor || { x: 0, y: 0 });
-  for (let i = 1; i <= steps; i++) {
-    const nx = from.x + (x - from.x) * (i / steps);
-    const ny = from.y + (y - from.y) * (i / steps);
-    await page.mouse.move(nx, ny);
-    await page.evaluate(([nx, ny]) => window.__moveCursor(nx, ny), [nx, ny]);
-    await page.waitForTimeout(16);
-  }
-}
+await kit.type(page.getByRole('textbox', { name: 'Email' }), 'user@example.com');
+await kit.type(page.getByRole('textbox', { name: 'Password' }), 'secret');
+const signingIn = await kit.label('Signing in', page.getByRole('button', { name: 'Sign in' }), { tone: 'working' });
+await kit.show(page.getByRole('button', { name: 'Sign in' }));
+await page.waitForURL('**/dashboard');
+await signingIn.dispose();
+await kit.label('Signed in', page.getByText('Welcome back'), { tone: 'done', ms: 2400 });
+await kit.pause(1800);
 
-// Move to an element, ripple, then click. Resolve the locator at action time.
-async function show(locator) {
-  await locator.scrollIntoViewIfNeeded();
-  const box = await locator.boundingBox();
-  const x = box.x + box.width / 2, y = box.y + box.height / 2;
-  await glide(x, y);
-  await pause(250);
-  await page.evaluate(([x, y]) => window.__ripple(x, y), [x, y]);
-  await locator.click();
-}
+await kit.stop();
 ```
 
-### The recording script
-
-One `async page => { ... }` (no import/require), run with
-`playwright-cli run-code --filename script.js`. The cursor injection and helpers
-above live inside it. Inject the cursor, navigate to the entry screen and let it
-settle, start the screencast, then perform the flow with `show()` / `glide()`.
-Overlays are `pointer-events: none`, so they never block interaction.
-
-> **Two `run-code --filename` gotchas (both bite on the first run):**
-> 1. **The file must begin with the bare `async page =>`.** A leading comment,
->    blank line, or any non-ASCII character before it makes the parser choke
->    (e.g. `Unexpected token ';'`). Keep comments *inside* the function body and
->    the whole file ASCII.
-> 2. **Open the browser daemon first.** `run-code --filename` runs against the
->    live daemon page, so call `playwright-cli open` once before it, or it errors
->    `Browser 'default' is not open`.
-
-```js
-async page => {
-  const DIR = '/tmp/demos/<feature-slug>';
-  // cursor init script, pause(), glide() and show() go here, copied from above
-  await page.addInitScript(/* synthetic cursor */);
-
-  // Load and settle the entry screen BEFORE recording, so frame one is fully rendered.
-  await page.goto('https://app.example.com/login');
-  await page.getByRole('textbox', { name: 'Email' }).waitFor({ state: 'visible' });
-
-  await page.screencast.start({ path: `${DIR}/<scenario-slug>.webm`, size: { width: 1280, height: 800 } });
-
-  await show(page.getByRole('textbox', { name: 'Email' }));   // cursor glides in immediately
-  await page.getByRole('textbox', { name: 'Email' }).pressSequentially('user@example.com', { delay: 60 });
-  await page.getByRole('textbox', { name: 'Password' }).pressSequentially('secret', { delay: 60 });
-  await show(page.getByRole('button', { name: 'Sign in' }));  // glide → ripple → click
-  await page.waitForURL('**/dashboard');
-  await pause(1600);                                          // let the viewer absorb the screen
-
-  // A small colour pill placed AT the action, anchored from the target's box.
-  const wb = await page.getByText('Welcome back').boundingBox();
-  await page.screencast.showOverlay(
-    `<div style="position:absolute;top:${wb.y - 34}px;left:${wb.x}px;padding:8px 14px;
-      border-radius:10px;background:rgba(17,24,39,0.85);color:#fff;font-size:13px;
-      box-shadow:0 4px 14px rgba(0,0,0,0.25);">Your dashboard</div>`,
-    { duration: 1800 });
-
-  // ... continue the flow with show()/glide() ...
-
-  await page.screencast.stop();   // finalizes the .webm at the path above
-}
-```
+Drive the app with real navigations (`page.goto`), not `page.setContent`, which
+wipes the cursor. Labels are DOM elements on the page, so screenshots show them and a
+full page load removes them.
 
 ### Labels
 
-`showOverlay(html, { duration? })` adds labels (it returns a disposable when no
-`duration` is given); `showChapter(title, { description?, duration?, styleSheet? })`
-adds a full-page card; `hideOverlays()` / `showOverlays()` toggle them. The
-cursor shows *where* the action is; a label adds *what's happening* and *what
-state it's in*.
-
-- **Small colour pills, placed at the action**, positioned from the target's
-  `boundingBox()` (not pinned to a generic corner), with background alpha
-  ~0.85–0.92 so they sit on the UI without hiding it.
-- **Encode state in colour** so the clip reads with the sound off: neutral →
-  slate `rgba(17,24,39,0.85)`; in-progress → indigo `rgba(79,70,229,0.92)`; done →
-  emerald `rgba(16,185,129,0.92)` with a ✓.
-- **Track the lifecycle** of anything that runs (a streaming reply, a save): keep
-  the in-progress pill up while it runs, `dispose()` it when your completion
-  signal fires, and flash a short success label (`{ duration: ~2400 }`). The
-  working→done colour shift is the highest-leverage annotation.
-
-**Don't** draw outline boxes (the cursor already shows where), pin every label to
-one corner, or use a `showChapter` card mid-flow: it halts all motion. At most,
-use one as a title card on a cold open.
+Use them sparingly: the cursor shows *where*, a label adds *what's happening*.
+Place them at the action (pass the target), never pinned to a corner, and let the
+tone carry state: keep a `'working'` label up while something runs, dispose it on
+your completion signal, then flash a short `'done'` one. Don't draw outline boxes,
+and keep them off the area the viewer needs to read.
 
 ### Open with motion
 
 A rendered page that sits motionless reads as a frozen tab. Put motion on screen
 immediately:
 
-- Make the first thing after `screencast.start()` a `glide()`/`show()` to the first target, not a pause.
-- Glide to a field before typing into it; typing while the cursor sits parked looks half-frozen.
+- Make the first thing after `kit.start()` a `kit.show()` or `kit.point()` to the first target, not a pause.
+- Type with `kit.type()`, which glides to the field first; typing while the cursor sits parked looks half-frozen.
 - Render the entry page before recording starts (`goto`, then `waitFor` a key element) so the open isn't a half-painted load.
 - Keep any pre-action settle minimal; longer pauses belong at later beats.
 
 ### Pacing
 
 The human feel comes from **deliberate pauses between actions**, not slow typing.
-Use `pressSequentially({ delay: ~60 })` (or `fill` when the typing isn't the
-point), ~800–1200ms between ordinary steps, and ~1500–2500ms at key beats.
+Use `kit.type()` (or `kit.fill()` when the typing isn't the point), ~800–1200ms between ordinary steps, and ~1500–2500ms at key beats.
 
 ### Streaming UIs (SSE / websockets)
 
@@ -314,14 +220,9 @@ screen.
 
 ### Inspecting the video
 
-`page.screenshot()` captures the cursor (it's DOM) but **not** screencast
-overlays (they live in the video layer). To check an overlay, extract a frame
-with Playwright's bundled ffmpeg, which decodes the webm:
+The cursor and labels are both DOM, so `page.screenshot()` shows them. To check the
+video itself, pull a frame with ffmpeg:
 
 ```bash
-FFM=$(ls /opt/pw-browsers/ffmpeg-*/ffmpeg-linux | head -1)
-"$FFM" -y -i clip.webm -ss 4 -frames:v 1 frame.png   # accurate seek: -ss AFTER -i
+ffmpeg -y -ss 4 -i clip.mp4 -frames:v 1 frame.png
 ```
-
-The build is `--disable-everything`, so filters like `select`/`fps` aren't
-available.
