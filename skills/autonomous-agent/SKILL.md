@@ -104,7 +104,7 @@ Only proceed to Phase 5 once verification reports a clean pass. Keep the returne
 The implementation sub-agent could not open the PR, so finalising the work means **you raise it** — now, with verified work on the branch.
 
 1. **Push the verification fixes** from Phase 4 — `git add -A && git commit -m "<type>: <fixes>" && git push`. If verification applied no fixes, the branch is already current.
-2. **Raise the PR** following `/implement-spec`'s PR Creation step for the base body — Summary, Code Review Report and QA Validation (from Phase 4), and Test Plan — then append the two autonomous-specific sections below.
+2. **Raise the PR.** The PR body and the Code Review and QA Validation reports follow `/implement-spec`'s PR Creation step. Append the two sections below to the body.
 
 ```
 ## Decisions
@@ -125,7 +125,7 @@ If this task originated from a Jira ticket or ClickUp task, reference it explici
 |---|---|
 | Technical spec | GitHub issue labelled `spec` — serves as the task's audit trail |
 | Implementation | Feature branch + worktree, created by the implementation sub-agent via `/implement-spec` |
-| Pull request | Implemented in Phase 3, verified in Phase 4, raised by the orchestrator in Phase 5 with verified work — body carries a summary, changes, code review and QA reports, a testing guide, and a high-level decisions summary + assumptions |
+| Pull request | Implemented in Phase 3, verified in Phase 4, raised by the orchestrator in Phase 5 with verified work — body and reports as `/implement-spec` requires, plus a high-level decisions summary + assumptions |
 
 ---
 

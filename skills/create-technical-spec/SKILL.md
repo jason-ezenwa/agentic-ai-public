@@ -82,9 +82,9 @@ Each entry is a clickable Markdown link to the user-provided URL with a short la
 ---
 
 ## Proposed Architecture
-**Diagram**: High-level architecture showing major components and data flow
+**Diagram**: High-level Mermaid diagram showing major components and data flow
 **Program Design**:
-- **Tree**: For each new or restructured UI, the components nested as they render. For a new backend module, the module with its controllers, services and guards. Names only: no props, state or file paths.
+- **Tree**: For each new or restructured UI, the component hierarchy as it renders. For a new backend module, the module with its controllers, services and guards. Drawn like `tree` command output in a code block. Names only: no props, state or file paths.
 - **Changes**: Table of the areas outside those trees (existing code, migrations, config, packages) and the change in each.
 
 ---
